@@ -50,6 +50,7 @@ var (
 
 	ErrInvalidUUIDFormat      = errors.New("invalid UUID format")
 	ErrInvalidBracketedFormat = errors.New("invalid bracketed UUID format")
+	ErrInvalidTime            = errors.New("invalid time for UUID")
 )
 
 type URNPrefixError struct { prefix string }
@@ -147,16 +148,33 @@ func Parse(s string) (UUID, error) {
 // ParseBytes is like Parse, except it parses a byte slice instead of a string.
 func ParseBytes(b []byte) (UUID, error) {
 	var uuid UUID
+	
+	// Check maximum length first to prevent CPU exhaustion
+	// Maximum valid length is 36 (UUID) + 9 (urn:uuid:) = 45 bytes
+	if len(b) > 45 {
+		return uuid, invalidLengthError{len(b)}
+	}
+	
+	// Handle different formats
 	switch len(b) {
 	case 36: // xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+		// Format is correct length, proceed to parse
 	case 36 + 9: // urn:uuid:xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+		// Check URN prefix
 		if !bytes.EqualFold(b[:9], []byte("urn:uuid:")) {
 			return uuid, URNPrefixError{string(b[:9])}
 		}
+		// Remove prefix and continue parsing
 		b = b[9:]
 	case 36 + 2: // {xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx}
-		b = b[1:]
+		// Check braces
+		if b[0] != '{' || b[len(b)-1] != '}' {
+			return uuid, ErrInvalidBracketedFormat
+		}
+		// Remove braces and continue parsing
+		b = b[1 : len(b)-1]
 	case 32: // xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+		// Parse without hyphens
 		var ok bool
 		for i := 0; i < 32; i += 2 {
 			uuid[i/2], ok = xtob(b[i], b[i+1])
@@ -168,24 +186,34 @@ func ParseBytes(b []byte) (UUID, error) {
 	default:
 		return uuid, invalidLengthError{len(b)}
 	}
-	// s is now at least 36 bytes long
-	// it must be of the form  xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+	
+	// Now b should be 36 bytes long and in the format xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
+	if len(b) != 36 {
+		return uuid, ErrInvalidUUIDFormat
+	}
+	
+	// Check hyphen positions
 	if b[8] != '-' || b[13] != '-' || b[18] != '-' || b[23] != '-' {
 		return uuid, ErrInvalidUUIDFormat
 	}
-	for i, x := range [16]int{
-		0, 2, 4, 6,
-		9, 11,
-		14, 16,
-		19, 21,
-		24, 26, 28, 30, 32, 34,
-	} {
-		v, ok := xtob(b[x], b[x+1])
+	
+	// Parse each hex pair
+	positions := [16]int{
+		0, 2, 4, 6,  // time_high
+		9, 11,       // time_mid
+		14, 16,      // time_low_and_version
+		19, 21,      // clk_seq_hi_res and clk_seq_low
+		24, 26, 28, 30, 32, 34, // node
+	}
+	
+	for i, pos := range positions {
+		v, ok := xtob(b[pos], b[pos+1])
 		if !ok {
 			return uuid, ErrInvalidUUIDFormat
 		}
 		uuid[i] = v
 	}
+	
 	return uuid, nil
 }
 

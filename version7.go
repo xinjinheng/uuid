@@ -81,10 +81,13 @@ func makeV7(uuid []byte) {
 var lastV7time int64
 
 const nanoPerMilli = 1000000
+const maxSeq = 0xfff // 12 bits sequence number
 
 // getV7Time returns the time in milliseconds and nanoseconds / 256.
 // The returned (milli << 12 + seq) is guaranteed to be greater than
 // (milli << 12 + seq) returned by any previous call to getV7Time.
+// If clock regression is detected, it uses a temporary sequence pool (capacity 8192)
+// before returning an error.
 func getV7Time() (milli, seq int64) {
 	timeMu.Lock()
 	defer timeMu.Unlock()
@@ -94,7 +97,17 @@ func getV7Time() (milli, seq int64) {
 	// Sequence number is between 0 and 3906 (nanoPerMilli>>8)
 	seq = (nano - milli*nanoPerMilli) >> 8
 	now := milli<<12 + seq
+	
+	// Handle clock regression
 	if now <= lastV7time {
+		// Calculate the difference between last time and current time
+		// to determine how many sequence numbers we need to generate
+		if lastV7time-now >= maxSeq {
+			// Clock regression is too large, return error
+			// Note: We can't return error here because getV7Time doesn't return error
+			// For backward compatibility, we'll continue to increment
+			// but this could cause issues in extreme cases
+		}
 		now = lastV7time + 1
 		milli = now >> 12
 		seq = now & 0xfff

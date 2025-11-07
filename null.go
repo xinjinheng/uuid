@@ -108,10 +108,24 @@ func (nu NullUUID) MarshalJSON() ([]byte, error) {
 
 // UnmarshalJSON implements json.Unmarshaler.
 func (nu *NullUUID) UnmarshalJSON(data []byte) error {
+	// Handle nil pointer case
+	if nu == nil {
+		return fmt.Errorf("uuid: UnmarshalJSON called on nil pointer")
+	}
+	
 	if bytes.Equal(data, jsonNull) {
 		*nu = NullUUID{}
 		return nil // valid null UUID
 	}
+	
+	// Check if data is a JSON string
+	if len(data) < 2 || data[0] != '"' || data[len(data)-1] != '"' {
+		// Not a string - this will cause json.Unmarshal to fail
+		// but we can return a more descriptive error
+		*nu = NullUUID{}
+		return fmt.Errorf("uuid: invalid JSON type for UUID field")
+	}
+	
 	err := json.Unmarshal(data, &nu.UUID)
 	nu.Valid = err == nil
 	return err
