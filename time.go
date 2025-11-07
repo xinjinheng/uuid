@@ -62,6 +62,13 @@ func getTime(customTime *time.Time) (Time, uint16, error) {
 	}
 	now := uint64(t.UnixNano()/100) + g1582ns100
 
+	// UUIDv6 uses 48-bit timestamps (0-0xffffffffffff)
+	// Check if time is within valid range for UUIDv6
+	const maxUUID6Time = 0xffffffffffff
+	if now > maxUUID6Time {
+		return 0, 0, ErrInvalidTime
+	}
+
 	// If time has gone backwards with this clock sequence then we
 	// increment the clock sequence
 	if now <= lasttime {
